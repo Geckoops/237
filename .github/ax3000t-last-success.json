@@ -1,7 +1,7 @@
 {
-  "fingerprint": "2b295bb12d83577699b5eafc6f85e3a8c8d2bfc7e905f41736778243b0661535",
-  "source_commit": "71e4de8ebdaabd8ecd701ab3898918c496071278",
-  "release_tag": "ax3000t-passwall-51765456547-1",
-  "run_url": "https://github.com/JIANCXG/237/actions/runs/51765456547",
-  "published_at": "2026-12-25T11:24:15+00:00"
+  "fingerprint": "b1281431a185c40b042839a2f1756f85279f950a6f375ac25323718fc7169431",
+  "source_commit": "c432e6f0c5cab1cf3208d2a9fb8271c4408f09f0",
+  "release_tag": "ax3000t-passwall-52309859062-1",
+  "run_url": "https://github.com/JIANCXG/237/actions/runs/52309859062",
+  "published_at": "2026-12-28T15:34:42+00:00"
 }
