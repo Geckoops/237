@@ -229,6 +229,15 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --target "$SOURCE" \
             --title "AX3000T MTK U-Boot 112M 大分区 PassWall $(TZ=Asia/Shanghai date +'%Y-%m-%d %H:%M')" \
             --notes-file release-notes.md
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/published.json"
+          PYTHONPATH=scripts python3 - "$RUNNER_TEMP/published.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          from ax3000t_release import complete_release
+          release = json.loads(Path(sys.argv[1]).read_text())
+          if not complete_release(release["assets"], Path("firmware/sha256sums").read_bytes()):
+              raise SystemExit("Published assets differ from the verified build")
+          PY
           echo "Release: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
       - name: Record successful release
         if: steps.current.outputs.ready == 'true'

@@ -306,6 +306,7 @@ nand_upgrade_tar() {
 	# WARNING: This fails if tar contains more than one 'sysupgrade-*' directory.
 	local board_dir="$($cmd < "$tar_file" | tar tf - | grep -m 1 '^sysupgrade-.*/$')"
 	board_dir="${board_dir%/}"
+	[ -n "$board_dir" ] || { echo "missing sysupgrade directory"; return 1; }
 
 	local kernel_mtd kernel_length
 	if [ "$CI_KERNPART" != "none" ]; then
@@ -318,6 +319,19 @@ nand_upgrade_tar() {
 	local rootfs_type
 	[ "$rootfs_length" ] && rootfs_type="$(identify_tar "$tar_file" "$cmd" "$board_dir/root")"
 
+	# Both images are mandatory on the AX3000T MTK U-Boot layout.
+	# Other NAND boards may intentionally ship only one of them.
+	case "$(board_name)" in
+	xiaomi,mi-router-ax3000t-mtkuboot|xiaomi,mi-router-ax3000t-mtkuboot-an8855)
+		[ -n "$kernel_length" ] && [ -n "$rootfs_length" ] &&
+			[ "$rootfs_type" = squashfs ] &&
+			[ "$(identify_tar "$tar_file" "$cmd" "$board_dir/kernel")" = fit ] || {
+			echo "missing or invalid AX3000T kernel or rootfs"
+			return 1
+		}
+		;;
+	esac
+
 	local ubi_kernel_length
 	if [ "$kernel_length" ]; then
 		if [ "$kernel_mtd" ]; then
@@ -325,7 +339,7 @@ nand_upgrade_tar() {
 			# These devices brick if the kernel partition is erased.
 			# Hence only invalidate kernel for now.
 			dd if=/dev/zero bs=4096 count=1 2> /dev/null | \
-				mtd write - "$CI_KERNPART"
+				mtd write - "$CI_KERNPART" || return 1
 		else
 			ubi_kernel_length="$kernel_length"
 		fi
@@ -336,25 +350,35 @@ nand_upgrade_tar() {
 
 	if [ "$rootfs_length" ]; then
 		local ubidev="$( nand_find_ubi "${CI_ROOT_UBIPART:-$CI_UBIPART}" )"
-		local root_ubivol="$( nand_find_volume $ubidev "$CI_ROOTPART" )"
+		[ -n "$ubidev" ] || { echo "missing rootfs UBI device"; return 1; }
+		local root_ubivol="$( nand_find_volume "$ubidev" "$CI_ROOTPART" )"
+		[ -n "$root_ubivol" ] || { echo "missing rootfs volume"; return 1; }
 		$cmd < "$tar_file" | tar xOf - "$board_dir/root" | \
-			ubiupdatevol /dev/$root_ubivol -s "$rootfs_length" -
+			ubiupdatevol /dev/$root_ubivol -s "$rootfs_length" - || {
+				echo "failed to write rootfs volume $root_ubivol"
+				return 1
+			}
 	fi
 	if [ "$kernel_length" ]; then
 		if [ "$kernel_mtd" ]; then
 			if [ "$jffs2_markers" = 1 ]; then
-				flash_erase -j "/dev/mtd${kernel_mtd}" 0 0
+				flash_erase -j "/dev/mtd${kernel_mtd}" 0 0 || return 1
 				$cmd < "$tar_file" | tar xOf - "$board_dir/kernel" | \
-					nandwrite "/dev/mtd${kernel_mtd}" -
+					nandwrite "/dev/mtd${kernel_mtd}" - || return 1
 			else
 				$cmd < "$tar_file" | tar xOf - "$board_dir/kernel" | \
-					mtd write - "$CI_KERNPART"
+					mtd write - "$CI_KERNPART" || return 1
 			fi
 		else
 			local ubidev="$( nand_find_ubi "${CI_KERN_UBIPART:-$CI_UBIPART}" )"
-			local kern_ubivol="$( nand_find_volume $ubidev "$CI_KERNPART" )"
+			[ -n "$ubidev" ] || { echo "missing kernel UBI device"; return 1; }
+			local kern_ubivol="$( nand_find_volume "$ubidev" "$CI_KERNPART" )"
+			[ -n "$kern_ubivol" ] || { echo "missing kernel volume"; return 1; }
 			$cmd < "$tar_file" | tar xOf - "$board_dir/kernel" | \
-				ubiupdatevol /dev/$kern_ubivol -s "$kernel_length" -
+				ubiupdatevol /dev/$kern_ubivol -s "$kernel_length" - || {
+					echo "failed to write kernel volume $kern_ubivol"
+					return 1
+				}
 		fi
 	fi
 

@@ -4,19 +4,18 @@ import hashlib
 from pathlib import Path
 import shutil
 
+from ax3000t_release import FILES
+
 
 def collect(root=Path.cwd()):
     target = root / "bin/targets/mediatek/filogic"
     output = root / "firmware"
     images = sorted(target.glob("*xiaomi_mi-router-ax3000t-mtkuboot-*"))
-    for variant in ("", "-an8855"):
-        for kind in ("factory", "sysupgrade"):
-            pattern = f"xiaomi_mi-router-ax3000t-mtkuboot{variant}-squashfs-{kind}.bin"
-            matches = [path for path in images if path.name.endswith(pattern)]
-            if len(matches) != 1 or matches[0].stat().st_size == 0:
-                raise ValueError(f"Expected one nonempty image matching {pattern}")
     files = images + sorted(target.glob("*.manifest")) + sorted(target.glob("*.buildinfo"))
     files += [target / "profiles.json", target / "passwall-upstream.json", root / "ax3000t.build.config"]
+    names = {path.name for path in files}
+    if names != FILES or len(names) != len(files):
+        raise ValueError(f'Unexpected release inventory: missing={FILES - names}, extra={names - FILES}')
     # Validate all inputs before producing release assets.
     for path in files:
         if not path.is_file() or not path.stat().st_size:

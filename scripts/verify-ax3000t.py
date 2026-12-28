@@ -7,11 +7,13 @@ import subprocess
 import tarfile
 from pathlib import Path
 
+from ax3000t_release import BOARD, BOARDS
+from ax3000t_images import verify_pair
+
 DEVICE = 'TARGET_DEVICE_mediatek_filogic_DEVICE_'
-BOARD = 'xiaomi_mi-router-ax3000t-mtkuboot'
-BOARDS = (BOARD, BOARD + '-an8855')
 REQUIRED = '''kmod-mt_wifi kmod-conninfra kmod-warp mtwifi-cfg luci-app-mtwifi-cfg
 luci-app-passwall luci-i18n-passwall-zh-cn xray-core sing-box smartdns
+luci-app-turboacc-mtk zram-swap kmod-zram
 gawk grep sed coreutils-sort adblock-fast luci-app-adblock-fast
 luci-i18n-adblock-fast-zh-cn luci-ssl-openssl luci-theme-bootstrap luci-theme-argon'''.split()
 OPTIONS = '''TARGET_mediatek_filogic TARGET_ROOTFS_INITRAMFS MTK_FIRST_IF_MT7981
@@ -51,6 +53,8 @@ def verify_config(lines):
     devices = {key.removeprefix(DEVICE) for key in enabled if key.startswith(DEVICE)}
     if devices != set(BOARDS):
         raise ValueError(f'Unexpected devices: {sorted(devices)}')
+    if {'FEED_passwall_luci', 'FEED_passwall_packages'} & set(enabled):
+        raise ValueError('Build-only PassWall feeds must not become opkg sources')
     missing = sorted(set(OPTIONS) - set(enabled))
     if missing:
         raise ValueError(f'Missing options: {missing}')
@@ -101,11 +105,6 @@ def verify_images(factory, upgrade, metadata, board):
     block = 128 * 1024
     if not 0 < size <= 112 * 1024 * 1024 or size % block:
         raise ValueError(f'Invalid UBI size: {size}')
-    with factory.open('rb') as stream:
-        for offset in range(0, size, block):
-            stream.seek(offset)
-            if stream.read(4) != b'UBI#':
-                raise ValueError(f'Invalid UBI erase block at {offset}')
     supported_devices = metadata.get('new_supported_devices') or metadata.get('supported_devices')
     if metadata.get('version', {}).get('board') != board or supported_devices != [board.replace('_', ',')]:
         raise ValueError(f'Unexpected sysupgrade device metadata for {board}')
@@ -117,6 +116,8 @@ def verify_images(factory, upgrade, metadata, board):
                 raise ValueError(f'Invalid sysupgrade member: {name}')
             if name == 'CONTROL' and archive.extractfile(members[0]).read(256).strip() != f'BOARD={board}'.encode():
                 raise ValueError('Unexpected sysupgrade CONTROL')
+        verify_pair(factory, archive.extractfile(prefix + 'kernel').read(),
+                    archive.extractfile(prefix + 'root').read(), board)
     print(f'{board}: factory {size} bytes, sysupgrade {upgrade.stat().st_size} bytes')
 
 

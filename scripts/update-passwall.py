@@ -10,6 +10,8 @@ from pathlib import Path
 import re
 import subprocess
 
+from ax3000t_release import complete_release
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = {
     "passwall_luci": ("https://github.com/Openwrt-Passwall/openwrt-passwall.git", "main"),
@@ -29,8 +31,9 @@ def fingerprint(root=ROOT):
     tree = subprocess.check_output(
         ["git", "ls-tree", "-r", "HEAD"], cwd=root, text=True,
     ).splitlines()
-    excluded = {"feeds.conf.default", ".github/passwall-upstream.json", SUCCESS_STATE}
-    tree = [line for line in tree if line.split("\t", 1)[1] not in excluded]
+    excluded = {"feeds.conf.default", ".github/passwall-upstream.json", SUCCESS_STATE, "README.md"}
+    tree = [line for line in tree if (path := line.split("\t", 1)[1]) not in excluded
+            and not path.startswith(("scripts/tests/", ".github/ISSUE_TEMPLATE/"))]
     lock = json.loads((root / ".github/passwall-upstream.json").read_text(encoding="utf-8"))
     payload = "\n".join(tree) + "\n" + (root / "feeds.conf.default").read_text(encoding="utf-8")
     payload += json.dumps(lock["commits"], sort_keys=True)
@@ -115,7 +118,7 @@ def retry_status(path, digest, failed=False, now=None):
     return True
 
 
-def recover_release(release, root=ROOT):
+def recover_release(release, root=ROOT, checksums=None):
     """Repair a failed state push only for an already published matching build."""
     digest = fingerprint(root)
     body = (release.get("body") or "").splitlines()
@@ -126,9 +129,14 @@ def recover_release(release, root=ROOT):
             or f"- Build fingerprint: {digest}" not in body
             or f"- Source commit: {source}" not in body):
         return False
-    assets = [item["name"] for item in release["assets"] if item["size"] > 0]
-    if not all(any(name.endswith(suffix) for name in assets)
-               for suffix in ("-squashfs-factory.bin", "-squashfs-sysupgrade.bin", "sha256sums")):
+    if checksums is None:
+        try:
+            checksums = subprocess.check_output(
+                ["gh", "release", "download", tag, "-p", "sha256sums", "-O", "-"],
+                cwd=root, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return False
+    if not complete_release(release.get("assets", []), checksums):
         return False
     run = next((line[9:] for line in body if line.startswith("- Build: ")), "")
     if not run:
@@ -150,6 +158,7 @@ if __name__ == "__main__":
     parser.add_argument("--retry-file", type=Path)
     parser.add_argument("--failed", action="store_true")
     parser.add_argument("--latest-release", type=Path)
+    parser.add_argument("--on-push", action="store_true")
     args = parser.parse_args()
     if args.failed:
         retry_status(args.retry_file, args.build_fingerprint, failed=True)
@@ -162,12 +171,13 @@ if __name__ == "__main__":
             parser.error("Recording success requires source commit, fingerprint, release tag and run URL")
         record_success(args.source_commit, args.build_fingerprint, args.release_tag, args.run_url)
         raise SystemExit(0)
-    refresh(force=args.force)
+    if not args.on_push or needs_build():
+        refresh(force=args.force or args.on_push)
     # Only a published release counts as success, so failed builds remain pending.
     changed = needs_build()
     if changed and args.latest_release and args.latest_release.is_file():
         changed = not recover_release(json.loads(args.latest_release.read_text()))
-    if changed and not args.force and args.retry_file:
+    if changed and not (args.force or args.on_push) and args.retry_file:
         changed = retry_status(args.retry_file, fingerprint())
     print("Build/release pending." if changed else "No build due now.")
     if os.environ.get("GITHUB_OUTPUT"):

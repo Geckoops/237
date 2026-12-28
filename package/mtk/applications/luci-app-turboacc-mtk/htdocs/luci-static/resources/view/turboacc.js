@@ -222,6 +222,7 @@ return view.extend({
 		o = s.option(form.Value, 'fastpath_mh_eth_hnat_ap', _('Enable AP Mode'),
 			_('Fill in ip to enable AP Mode(reboot needed)'));
 		o.optional = true;
+		o.datatype = 'ip4addr("nomask")';
 		o.depends('fastpath_mh_eth_hnat', '1');
 		
 		o = s.option(form.Value, 'fastpath_mh_eth_hnat_bind_rate', _('HNAT bind rate threshold (pps)'),

@@ -21,6 +21,10 @@ on:
       - 'scripts/download.pl'
       - 'scripts/build-ax3000t.sh'
       - 'scripts/tests/**'
+      - 'scripts/ax3000t_*.py'
+      - 'package/base-files/files/lib/upgrade/nand.sh'
+      - 'package/emortal/default-settings/files/99-default-settings-chinese'
+      - 'package/mtk/applications/luci-app-turboacc-mtk/**'
       - 'defconfig/mt7981-ax3000t.config'
       - 'feeds.conf.default'
       - 'package/network/services/dnsmasq/**'
@@ -64,7 +68,8 @@ jobs:
           if [[ "$EVENT_NAME" == schedule ]] && gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/latest.json"; then
             args+=(--latest-release "$RUNNER_TEMP/latest.json")
           fi
-          if [ "$EVENT_NAME" != schedule ]; then args+=(--force); fi
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then args+=(--force); fi
+          if [[ "$EVENT_NAME" == push ]]; then args+=(--on-push); fi
           python3 scripts/update-passwall.py "${args[@]}"
       - name: Save checked time and updated pins
         id: commit

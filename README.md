@@ -18,6 +18,12 @@
 
 其他机型的预设配置已删除。保留上游的构建系统、软件包和底层平台源码，实际编译仅选择 AX3000T。
 
+## 升级与网络设置
+
+- PassWall 的两个独立源只参与固件编译。系统更新软件包列表时不会查询上游镜像未提供的两个索引。自定义源与签名机制保留。
+- TurboACC 的 AP 地址仅接受不带掩码的 IPv4 地址。应用切换前，系统会在 `/etc/turboacc-ap-backup.*` 备份网络、DHCP、TurboACC 及已有无线配置。备份可能包含密码，请妥善保管。切换后原 WAN 口加入 LAN，LAN DHCP 关闭，请用新地址管理设备。
+- 若需恢复路由模式，请先在 TurboACC 中清空 AP 地址，使用切换前备份中的 network、dhcp 及已有的 wireless 文件恢复对应配置，然后重启。保留配置升级前请另行保存备份。
+
 ## GitHub Actions 编译
 
 1. 打开本仓库的 **Actions** 页面。
@@ -26,6 +32,8 @@
 4. 编译并校验成功后，`publish` 任务自动创建 **Release** 并上传固件，标题标注 **MTK U-Boot 112M 大分区**；到仓库的 **Releases** 页面下载附件。Actions 中同时保留 **xiaomi-ax3000t-mtkuboot-112m-firmware** 产物 30 天。
 
 流程与 `JIANCXG/hanwckf` 一致：检查上游 → 编译校验 → 发布 Release → 记录成功版本。每次发布使用 `ax3000t-passwall-运行ID-尝试次数` 唯一标签，发布说明记录精确源码提交及 PassWall、依赖包和 Go 工具链版本。固件、软件包清单、构建配置和上游版本文件平铺上传，并附带覆盖全部附件的 `sha256sums`。
+
+仅修改根目录 README 或测试文件不会改变固件构建指纹。发布时核对两版内核设备树、交换机状态、UBI 分区和根文件系统，上传后再逐项核对 GitHub 附件摘要。自动恢复成功记录时使用同一份附件清单。
 
 工作流从唯一预设生成 `.config`，验证两个 mtkuboot 设备目标、Argon、厂商无线驱动、PassWall、Xray、Sing-box 及 adblock-fast（含中文界面），并检查每个目标的 factory 和 sysupgrade 镜像及其设备标识。
 

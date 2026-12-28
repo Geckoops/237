@@ -9,6 +9,12 @@ import subprocess
 import tempfile
 from threading import Event
 import unittest
+from unittest.mock import patch
+import struct
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ax3000t_release import FILES
 
 
 def load(name, filename):
@@ -69,13 +75,24 @@ class ReleaseTests(unittest.TestCase):
     def test_recover_only_matching_release(self):
         source = self.git("rev-parse", "HEAD")
         digest = updater.fingerprint(self.root)
+        checksums = ''.join(f'{hashlib.sha256(name.encode()).hexdigest()}  {name}\n'
+                            for name in sorted(FILES)).encode()
+        def asset(name, data):
+            return dict(name=name, size=len(data), state='uploaded',
+                        digest='sha256:' + hashlib.sha256(data).hexdigest())
+        assets = [asset(name, name.encode()) for name in sorted(FILES)]
+        assets.append(asset('sha256sums', checksums))
         release = dict(target_commitish=source, tag_name="ax3000t-passwall-123-1",
                        body=f"- Source commit: {source}\n- Build fingerprint: {digest}\n- Build: https://example.invalid",
-                       assets=[dict(name=name, size=1) for name in
-                               ("fw-squashfs-factory.bin", "fw-squashfs-sysupgrade.bin", "sha256sums")])
-        self.assertFalse(updater.recover_release(dict(release, draft=True), self.root))
-        self.assertFalse(updater.recover_release(dict(release, assets=[]), self.root))
-        self.assertTrue(updater.recover_release(release, self.root))
+                       assets=assets)
+        self.assertFalse(updater.recover_release(dict(release, draft=True), self.root, checksums))
+        for bad in ([], [a for a in assets if '-an8855-' not in a['name']],
+                    assets[:-1] + [asset('notsha256sums', checksums)],
+                    assets[1:] + [assets[1]], assets[:-1] + [dict(assets[-1], size=0)],
+                    [dict(assets[0], digest='sha256:' + '0' * 64)] + assets[1:]):
+            self.assertFalse(updater.recover_release(dict(release, assets=bad), self.root, checksums))
+        self.assertTrue(updater.needs_build(self.root))
+        self.assertTrue(updater.recover_release(release, self.root, checksums))
         self.assertFalse(updater.needs_build(self.root))
         (self.root / "config").write_text("new")
         self.commit()
@@ -93,6 +110,15 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(updater.needs_build(self.root))
         updater.refresh(self.root, now=self.now + timedelta(hours=73),
                         resolve=lambda url, branch: next(self.commits[name] for name, src in updater.SOURCES.items() if src == (url, branch)))
+        self.commit()
+        self.assertFalse(updater.needs_build(self.root))
+
+    def test_readme_and_tests_do_not_change_build_inputs(self):
+        self.success()
+        (self.root / 'README.md').write_text('Updated instructions')
+        tests = self.root / 'scripts/tests'
+        tests.mkdir(parents=True)
+        (tests / 'test_release.py').write_text('# test')
         self.commit()
         self.assertFalse(updater.needs_build(self.root))
 
@@ -193,11 +219,7 @@ class ReleaseTests(unittest.TestCase):
     def make_assets(self):
         target = self.root / "bin/targets/mediatek/filogic"
         target.mkdir(parents=True)
-        for board in verify.BOARDS:
-            for kind in ('factory', 'sysupgrade'):
-                name = f'firmware-{board}-squashfs-{kind}.bin'
-                (target / name).write_text(name)
-        for name in ("firmware.manifest", "profiles.json", "passwall-upstream.json", "config.buildinfo"):
+        for name in FILES - {'ax3000t.build.config'}:
             (target / name).write_text(name)
         (self.root / "ax3000t.build.config").write_text("CONFIG_TARGET=y\n")
         return target
@@ -207,11 +229,17 @@ class ReleaseTests(unittest.TestCase):
         collector.collect(self.root)
         output = self.root / "firmware"
         lines = (output / "sha256sums").read_text().splitlines()
-        self.assertEqual(len(lines), 9)
+        self.assertEqual(len(lines), len(FILES))
         for line in lines:
             digest, name = line.split("  ", 1)
             self.assertEqual(digest, hashlib.sha256((output / name).read_bytes()).hexdigest())
         with self.assertRaises(FileExistsError):
+            collector.collect(self.root)
+
+    def test_missing_initramfs_blocks_publication(self):
+        target = self.make_assets()
+        next(target.glob('*-initramfs-kernel.bin')).unlink()
+        with self.assertRaises(ValueError):
             collector.collect(self.root)
 
     def test_missing_upgrade_image_blocks_publication(self):
@@ -244,15 +272,26 @@ class VerificationTests(unittest.TestCase):
             board = verify.BOARDS[1]
             factory = Path(folder) / 'factory'
             upgrade = Path(folder) / 'upgrade'
-            factory.write_bytes(b'UBI#'.ljust(131072, b'x'))
+            def block(vol, data):
+                header = b'UBI#' + bytes(12) + struct.pack('>II', 2048, 4096)
+                vid = b'UBI!' + bytes(4) + struct.pack('>II', vol, 0)
+                return (header.ljust(2048) + vid.ljust(2048) + data).ljust(131072, b'\xff')
+            root = b'hsqs' + bytes(36) + struct.pack('<Q', 96) + bytes(48)
+            factory.write_bytes(block(0, b'kernel') + block(1, root))
             metadata = dict(version=dict(board=board), supported_devices=[board.replace('_', ',')])
             with tarfile.open(upgrade, 'w') as tar:
                 for name in ('CONTROL', 'kernel', 'root'):
                     member = tarfile.TarInfo('sysupgrade-' + board + '/' + name)
-                    data = ('BOARD=' + board).encode()
+                    data = dict(CONTROL=('BOARD=' + board).encode(), kernel=b'kernel', root=root)[name]
                     member.size = len(data)
                     tar.addfile(member, io.BytesIO(data))
-            verify.verify_images(factory, upgrade, metadata, board)
+            with patch('ax3000t_images.verify_tree') as tree:
+                verify.verify_images(factory, upgrade, metadata, board)
+                tree.assert_called_once_with(b'kernel', board)
+                for bad in (block(0, b'other') + block(1, root), block(0, b'kernel') + block(1, b'bad')):
+                    factory.write_bytes(bad)
+                    with self.assertRaises(ValueError):
+                        verify.verify_images(factory, upgrade, metadata, board)
             with self.assertRaises(ValueError):
                 generic_metadata = dict(metadata, supported_devices=[verify.BOARD.replace('_', ',')])
                 verify.verify_images(factory, upgrade, generic_metadata, board)
@@ -267,7 +306,7 @@ class VerificationTests(unittest.TestCase):
         lines += ['CONFIG_PACKAGE_' + name + '=y' for name in verify.REQUIRED]
         lines += ['CONFIG_' + verify.DEVICE + board + '=y' for board in verify.BOARDS]
         verify.verify_config(lines + ['CONFIG_PACKAGE_kmod-mt7915e=m'])
-        for conflict in ['PACKAGE_kmod-mt7915e=y', 'PACKAGE_samba4-server=m',
+        for conflict in ['FEED_passwall_luci=y', 'FEED_passwall_packages=y', 'PACKAGE_kmod-mt7915e=y', 'PACKAGE_samba4-server=m',
                          'PACKAGE_luci-ssl=y', 'PACKAGE_luci-app-passwall2=y',
                          'TARGET_DEVICE_mediatek_filogic_DEVICE_other=y']:
             with self.subTest(conflict=conflict), self.assertRaises(ValueError):

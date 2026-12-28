@@ -27,6 +27,10 @@ if [ -z "$opkg_mirror" ]; then
 	EOF
 fi
 
+# Remove only the two generated 24.10 entries restored by a config backup.
+# Keep user feeds, other mirrors and all package signature checks.
+sed -i -E '\#^src/gz immortalwrt_passwall_(luci|packages) https://(downloads\.immortalwrt\.org|mirrors\.vsean\.net/openwrt)/releases/24\.10-SNAPSHOT/packages/aarch64_cortex-a53/passwall_\1/?$#d' /etc/opkg/distfeeds.conf
+
 sed -i.bak "s,https://downloads.immortalwrt.org,$opkg_mirror,g" "/etc/opkg/distfeeds.conf"
 
 exit 0
