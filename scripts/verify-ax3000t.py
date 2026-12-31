@@ -12,23 +12,22 @@ from ax3000t_images import verify_pair
 
 DEVICE = 'TARGET_DEVICE_mediatek_filogic_DEVICE_'
 REQUIRED = '''kmod-mt_wifi kmod-conninfra kmod-warp mtwifi-cfg luci-app-mtwifi-cfg
-luci-app-passwall luci-i18n-passwall-zh-cn xray-core sing-box smartdns
+kmod-mediatek_hnat kmod-tun kmod-nft-socket kmod-nft-tproxy dnsmasq-full bash curl
 luci-app-turboacc-mtk zram-swap kmod-zram
-gawk grep sed coreutils-sort adblock-fast luci-app-adblock-fast
-luci-i18n-adblock-fast-zh-cn luci-ssl-openssl luci-theme-bootstrap luci-theme-argon'''.split()
+luci-ssl-openssl luci-theme-bootstrap luci-theme-argon'''.split()
 OPTIONS = '''TARGET_mediatek_filogic TARGET_ROOTFS_INITRAMFS MTK_FIRST_IF_MT7981
-MTK_CONNINFRA_APSOC_MT7981 PACKAGE_luci-app-passwall_Nftables_Transparent_Proxy
-PACKAGE_luci-app-passwall_INCLUDE_SingBox SING_BOX_BUILD_QUIC SING_BOX_BUILD_UTLS
-PACKAGE_libustream-openssl'''.split()
-BLOCKED = set('''luci-app-passwall2 kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware
+MTK_CONNINFRA_APSOC_MT7981 PACKAGE_libustream-openssl'''.split()
+ADDONS = ('passwall', 'passwall2', 'xray', 'sing-box', 'smartdns', 'adblock', 'simple-adblock', 'upnp', 'miniupnpd')
+BLOCKED = set('''kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware
 wpad-openssl luci-app-wol etherwake wol luci-proto-wireguard wireguard-tools kmod-wireguard'''.split())
 RECIPES = {
     'dnsmasq-full': 'package/network/services/dnsmasq',
-    'luci-app-passwall': 'feeds/passwall_luci/luci-app-passwall',
-    'xray-core': 'feeds/passwall_packages/xray-core',
-    'sing-box': 'feeds/passwall_packages/sing-box',
-    'smartdns': 'feeds/passwall_packages/smartdns',
 }
+
+
+def addon(name):
+    name = name.removeprefix('luci-app-').removeprefix('luci-i18n-')
+    return any(name == pkg or name.startswith(pkg + '-') for pkg in ADDONS)
 
 
 def samba(name):
@@ -37,7 +36,7 @@ def samba(name):
 
 def verify_packages(names):
     missing = sorted(set(REQUIRED) - names)
-    unexpected = sorted(name for name in names if name in BLOCKED or samba(name))
+    unexpected = sorted(name for name in names if name in BLOCKED or addon(name) or samba(name))
     if missing or unexpected:
         raise ValueError(f'Missing packages: {missing}; unexpected packages: {unexpected}')
 

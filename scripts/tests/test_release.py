@@ -311,9 +311,17 @@ class VerificationTests(unittest.TestCase):
                          'TARGET_DEVICE_mediatek_filogic_DEVICE_other=y']:
             with self.subTest(conflict=conflict), self.assertRaises(ValueError):
                 verify.verify_config(lines + ['CONFIG_' + conflict])
-        for required in ('CONFIG_SING_BOX_BUILD_QUIC=y', 'CONFIG_PACKAGE_luci-theme-argon=y', lines[-1]):
+        for required in ('CONFIG_PACKAGE_kmod-mediatek_hnat=y', 'CONFIG_PACKAGE_luci-theme-argon=y', lines[-1]):
             with self.subTest(required=required), self.assertRaises(ValueError):
                 verify.verify_config([line for line in lines if line != required])
+
+    def test_excluded_addons(self):
+        for name in ('luci-app-passwall', 'luci-i18n-passwall-zh-cn', 'xray-core', 'sing-box',
+                     'smartdns', 'adblock', 'adblock-fast', 'luci-app-adblock-fast',
+                     'luci-i18n-adblock-fast-zh-cn', 'luci-app-upnp', 'luci-i18n-upnp-zh-cn',
+                     'miniupnpd-nftables', 'miniupnpd-iptables'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'unexpected packages'):
+                verify.verify_packages(set(verify.REQUIRED) | {name})
 
     def test_manifest_versions_and_tls(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -322,7 +330,7 @@ class VerificationTests(unittest.TestCase):
                 (root / path).mkdir(parents=True)
                 key = 'PKG_UPSTREAM_VERSION' if name == 'dnsmasq-full' else 'PKG_VERSION'
                 (root / path / 'Makefile').write_text(key + ':=1\nPKG_RELEASE:=2\n')
-            lines = [name + ' - 1-r2' for name in verify.REQUIRED]
+            lines = [name + ' - 1-r2' for name in verify.REQUIRED if name != 'dnsmasq-full']
             lines += ['libustream-openssl20201210 - 1-r2', 'dnsmasq-full - 1-r2']
             verify.verify_manifest(lines, root)
             for extra in ['libustream-wolfssl - 1', 'wireguard-tools - 1', 'samba4-server - 1']:
